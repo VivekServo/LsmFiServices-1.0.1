@@ -1,0 +1,275 @@
+package com.LsmFiServices.Utility;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.xml.soap.SOAPException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import com.LsmFiServices.FiLsmController.AccountAndLimitNodeLinkageController;
+import com.LsmFiServices.FiLsmController.ChildLimitNodeCreationController;
+import com.LsmFiServices.FiLsmController.ChildLimitNodeModificationController;
+import com.LsmFiServices.FiLsmController.DrawingPowerCheckController;
+import com.LsmFiServices.FiLsmController.DrawingPowerUpdationController;
+import com.LsmFiServices.FiLsmController.FeeRecoveryController;
+import com.LsmFiServices.FiLsmController.LEIUpdationController;
+import com.LsmFiServices.FiLsmController.LEI_URCC_NumberEnquiryController;
+import com.LsmFiServices.FiLsmController.PSLController;
+import com.LsmFiServices.FiLsmController.ParentLimitNodeCreationController;
+import com.LsmFiServices.FiLsmController.ParentLimitNodeModificationController;
+import com.LsmFiServices.FiLsmController.RateLinksController;
+import com.LsmFiServices.FiLsmController.SVTController;
+import com.LsmFiServices.FiLsmController.SVTLinkageController;
+import com.LsmFiServices.FiLsmController.SanctionedLimitController;
+import com.LsmFiServices.FiLsmController.SchemeAndGLCodeController;
+import com.LsmFiServices.FiLsmController.URCCUpdationController;
+import com.LsmFiServices.FiLsmController.VerifyCustIdController;
+import com.LsmFiServices.FiLsmController.VerifyCustIdURCCController;
+import com.LsmFiServices.FiLsmController.leiUrcVerificationController;
+import com.LsmFiServices.FiLsmController.lodgeCollateralController;
+import com.LsmFiServices.dao.SvtMonitoringDao;
+import com.LsmFiServices.pojo.failedServiceExecutor.FailureServiceDetails;
+
+@Component
+public class SchedularInputDetails {
+    private static final Logger logger = LoggerFactory.getLogger(SchedularInputDetails.class);
+
+    @Autowired
+    private AccountAndLimitNodeLinkageController accountAndLimitNodeLinkageController;
+
+    @Autowired
+    private ChildLimitNodeCreationController childLimitNodeCreationController;
+
+    @Autowired
+    private ChildLimitNodeModificationController childLimitNodeModificationController;
+
+    @Autowired
+    private DrawingPowerCheckController drawingPowerCheckController;
+
+    @Autowired
+    private DrawingPowerUpdationController drawingPowerUpdationController;
+
+    @Autowired
+    private FeeRecoveryController feeRecoveryController;
+
+    @Autowired
+    private LEI_URCC_NumberEnquiryController LEI_URCC_NumberEnquiryController;
+
+    @Autowired
+    private LEIUpdationController LEIUpdationController;
+
+    @Autowired
+    private leiUrcVerificationController leiUrcVerificationController;
+
+    @Autowired
+    private lodgeCollateralController lodgeCollateralController;
+
+    @Autowired
+    private ParentLimitNodeCreationController parentLimitNodeCreationController;
+
+    @Autowired
+    private ParentLimitNodeModificationController parentLimitNodeModificationController;
+
+    @Autowired
+    private PSLController PSLController;
+
+    @Autowired
+    private RateLinksController rateLinksController;
+
+    @Autowired
+    private SanctionedLimitController sanctionedLimitController;
+
+    @Autowired
+    private SchemeAndGLCodeController schemeAndGLCodeController;
+
+    @Autowired
+    private SVTController SVTController;
+
+    @Autowired
+    private SVTLinkageController SVTLinkageController;
+
+    @Autowired
+    private URCCUpdationController URCCUpdationController;
+
+    @Autowired
+    private VerifyCustIdController VerifyCustIdController;
+
+    @Autowired
+    private VerifyCustIdURCCController VerifyCustIdURCCController;
+
+    public Map<String, List<FailedServicesDetails>> failedServiceDetails() throws SQLException {
+	String failedServiceQuery = "SELECT PINSTID, SERVICE_NAME,REQUEST_TYPE, STATUS FROM LSM_FI_EXECUTION_DETAILS WHERE STATUS = 'FAILURE' AND REQUEST_TYPE != 'CRM_SERVICE' ORDER BY DATETIME DESC";
+	Map<String, List<FailedServicesDetails>> failedServiceDetailsMap = new HashMap<>();
+	try (Connection con = DBConnect.getConnection()) {
+	    try (PreparedStatement pst = con.prepareStatement(failedServiceQuery); ResultSet rs = pst.executeQuery()) {
+		while (rs.next()) {
+		    FailedServicesDetails failedServicePj = new FailedServicesDetails();
+		    String pinstid = OperationUtillity.NullReplace(rs.getString("PINSTID"));
+		    String requestType = OperationUtillity.NullReplace(rs.getString("REQUEST_TYPE"));
+		    String serviceName = Optional.ofNullable(rs.getString("SERVICE_NAME")).orElse("");
+		    failedServicePj.setPinstid(pinstid);
+		    failedServicePj.setRequestType(requestType);
+		    failedServicePj.setStatus(OperationUtillity.NullReplace(rs.getString("STATUS")));
+		    failedServicePj.setServiceName(serviceName);
+		    failedServicePj.setFacility(requestTypeSplitter(requestType, serviceName).getFacility());
+		    failedServiceDetailsMap.computeIfAbsent(pinstid, k -> new ArrayList<>()).add(failedServicePj);
+		}
+	    }
+	} catch (Exception ex) {
+	    logger.error("SchedularInputDetails.failedServiceDetails()" + OperationUtillity.traceException(ex));
+	}
+	logger.info("SchedularInputDetails.failedServiceDetails() failedServiceDetailsMap {}\n",
+		failedServiceDetailsMap);
+	return failedServiceDetailsMap;
+    }
+
+    public FailureServiceDetails requestTypeSplitter(String requestType, String serviceName) {
+	FailureServiceDetails faildDetails = new FailureServiceDetails();
+	List<String> nameList = Arrays.asList("CHILD LIMIT NODE MODIFICATION", "CHILD LIMIT NODE CREATION",
+		"SANCTION LIMIT NODE", "ACCOUNT AND LIMIT NODE LINKAGE", "RATE OF INTEREST", "PSL");// ,"STATUS CODE
+												    // UPDATION","SCHEME
+												    // CODE
+												    // UPDATION","DRAWING
+												    // POWER
+												    // CHECK","DRAWING
+												    // POWER UPDATE");
+	if (requestType.contains(":")) {
+	    if (requestType.contains("URCC NUMBER") || requestType.contains("LEI NUMBER")) {
+		faildDetails.setServiceName(requestType.split(":")[0].split(",")[0].trim());
+	    } else {
+		if (nameList.contains(serviceName)) {
+		    faildDetails.setFacility(requestType.split(":")[1].trim());
+		} else if (requestType.contains("LEI_URCC_NUMBER_ENQUIRY")) {
+		    faildDetails.setFacility(requestType.split("::")[1].trim());
+		} else if (requestType.contains("FEE RECOVERY SERVICE")) {
+		    faildDetails.setFacility(requestType.split(":")[1].split("-")[1].split("::")[0]);
+		}
+	    }
+	} else {// parent case
+	    faildDetails.setServiceName(requestType);
+	}
+	return faildDetails;
+    }
+
+    @Scheduled(cron = "0 0 */2 * * *")
+    public void executeSchedulerService() {
+	logger.info("SchedularInputDetails.executeSchedulerService() :: {}\n",LocalDateTime.now().toString());
+	System.out.println("SchedularInputDetails.executeSchedulerService()");
+	try {
+	    HttpServletRequest req = null;
+	    for (Map.Entry<String, List<FailedServicesDetails>> individualMap : failedServiceDetails().entrySet()) {
+		for (FailedServicesDetails individualRequestPojo : individualMap.getValue()) {
+		    try {
+			executeServices(individualRequestPojo, req);
+		    } catch (InterruptedException e) {
+			logger.error("SchedularInputDetails.executeSchedulerService(){}",OperationUtillity.traceException(e));
+			e.printStackTrace();
+		    } catch (ExecutionException e) {
+			e.printStackTrace();
+		    } catch (SOAPException e) {
+			e.printStackTrace();
+		    }
+		}
+	    }
+	} catch (SQLException e) {
+	    e.printStackTrace();
+
+	}
+    }
+
+    public void executeServices(FailedServicesDetails failedServicesDetails, HttpServletRequest httpRequest)
+	    throws SQLException, InterruptedException, ExecutionException, SOAPException {
+
+	switch (failedServicesDetails.getServiceName()) {
+	case "PARENT LIMIT NODE CREATION":
+	    parentLimitNodeCreationController.parentLimitNode(failedServicesDetails.getPinstid(), httpRequest);
+	    break;
+	case "PARENT LIMIT NODE MODIFICATION":
+	    parentLimitNodeModificationController.parentLimitNodeModification(failedServicesDetails.getPinstid(),
+		    httpRequest);
+	    break;
+	case "CHILD LIMIT NODE CREATION":
+	    childLimitNodeCreationController.ChildLimitNodeCreation(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	case "CHILD LIMIT NODE MODIFICATION":
+	    childLimitNodeModificationController.childLimitNodeModification(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility(), httpRequest);
+	    break;
+	case "ACCOUNT AND LIMIT NODE LINKAGE":
+	    accountAndLimitNodeLinkageController.accountAndLimitNodeLinkage(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	case "DRAWING POWER CHECK":
+//	    drawingPowerCheckController.executeDrawingPowerCheckService(pinstId, accountNumber);
+	    break;
+	case "DRAWING POWER UPDATE":
+//	    drawingPowerUpdationController.drgPwrUpdationHandler(pinstId, accountNumber);
+	    break;
+	case "FEE RECOVERY":
+	    feeRecoveryController.feeRecovery(failedServicesDetails.getPinstid(), failedServicesDetails.getFacility());
+	    break;
+	case "LEI NUMBER":
+	    break;
+	case "LEI VERIFICATION":
+	    break;
+	case "LEI_URCC_NUMBER_ENQUIRY":
+	    LEI_URCC_NumberEnquiryController.runLEI_URCCNumberEnquiry(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	case "LODGE COLLATERAL":
+	    break;
+	case "PSL":
+	    PSLController.executePSLServiceIndividually(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	case "RATE OF INTEREST":
+	    rateLinksController.rateOfInterest(failedServicesDetails.getPinstid(), failedServicesDetails.getFacility());
+	    break;
+	case "SANCTION LIMIT NODE":
+	    sanctionedLimitController.runSanctionedLimitIndividually(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	case "SCHEME CODE UPDATION":
+	    schemeAndGLCodeController.executeSchemeCodeUpdation(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getRequestType());
+	    break;
+	case "STATUS CODE UPDATION":
+	    break;
+	case "SVT":
+	    break;
+	case "SVT DELINK":
+	    break;
+	case "SVT LINKAGE":
+	    break;
+	case "SVT WITHDRAWAL":
+	    break;
+	case "URCC NUMBER":
+	    String operation = failedServicesDetails.getRequestType().split(" ")[2];
+	    URCCUpdationController.runURCCUpdation(failedServicesDetails.getPinstid(), operation, new HashMap<>());
+	    break;
+	case "URCC VERIFICATION":
+	    leiUrcVerificationController.leiUrcVerificationCntlr(failedServicesDetails.getPinstid(),
+		    failedServicesDetails.getFacility());
+	    break;
+	default:
+	    break;
+	}
+    }
+}
